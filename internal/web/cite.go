@@ -1,14 +1,15 @@
 package web
 
 import (
+	"io"
 	"regexp"
 	"strings"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/renderer"
-	"github.com/yuin/goldmark/renderer/html"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/renderer"
+	"github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 
 	"github.com/yokonao/okf-view/internal/okf"
 )
@@ -26,7 +27,13 @@ type citeNode struct {
 
 func (n *citeNode) Kind() ast.NodeKind { return kindCite }
 
-func (n *citeNode) Dump(source []byte, level int) { ast.DumpHelper(n, source, level, nil, nil) }
+func (n *citeNode) Dump(_ []byte) *ast.NodeDump { return ast.NewNodeDump(n, nil) }
+
+func newCiteNode() *citeNode {
+	n := &citeNode{}
+	n.Init(n)
+	return n
+}
 
 type sourceJSON struct {
 	ID       string `json:"id,omitempty"`
@@ -50,7 +57,7 @@ func sources(b *okf.Bundle, c *okf.Concept) []sourceJSON {
 		switch {
 		case s.Resource == "":
 		case okf.IsExternal(s.Resource):
-			if !html.IsDangerousURL([]byte(s.Resource)) {
+			if !html.IsDangerousURL(s.Resource) {
 				sj.Href = s.Resource
 			}
 		default:
@@ -106,14 +113,14 @@ func hasText(n ast.Node) bool {
 func citeRuns(p ast.Node, src []byte, byID map[string]sourceJSON) {
 	for c := p.FirstChild(); c != nil; {
 		first, ok := c.(*ast.Text)
-		if !ok {
+		if !ok || first.Value.IsOwned() {
 			c = c.NextSibling()
 			continue
 		}
 		last := first
 		for {
 			next, ok := last.NextSibling().(*ast.Text)
-			if !ok || last.SoftLineBreak() || last.HardLineBreak() || next.Segment.Start != last.Segment.Stop {
+			if !ok || last.SoftLineBreak() || last.HardLineBreak() || next.Value.IsOwned() || next.Value.Index().Start != last.Value.Index().Stop {
 				break
 			}
 			last = next
@@ -124,7 +131,7 @@ func citeRuns(p ast.Node, src []byte, byID map[string]sourceJSON) {
 }
 
 func citeRun(p ast.Node, first, last *ast.Text, src []byte, byID map[string]sourceJSON) {
-	start, stop := first.Segment.Start, last.Segment.Stop
+	start, stop := first.Value.Index().Start, last.Value.Index().Stop
 	ms := citeRe.FindAllSubmatchIndex(src[start:stop], -1)
 	if ms == nil {
 		return
@@ -133,9 +140,9 @@ func citeRun(p ast.Node, first, last *ast.Text, src []byte, byID map[string]sour
 	at := start
 	for _, m := range ms {
 		if at < start+m[0] {
-			nodes = append(nodes, ast.NewTextSegment(text.NewSegment(at, start+m[0])))
+			nodes = append(nodes, ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(at, start+m[0]), textDecoder)))
 		}
-		n := &citeNode{}
+		n := newCiteNode()
 		for id := range strings.SplitSeq(string(src[start+m[2]:start+m[3]]), ",") {
 			id = strings.TrimSpace(id)
 			s, ok := byID[id]
@@ -147,52 +154,48 @@ func citeRun(p ast.Node, first, last *ast.Text, src []byte, byID map[string]sour
 		nodes = append(nodes, n)
 		at = start + m[1]
 	}
-	tail := ast.NewTextSegment(text.NewSegment(at, stop))
+	tail := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(at, stop), textDecoder))
 	tail.SetSoftLineBreak(last.SoftLineBreak())
 	tail.SetHardLineBreak(last.HardLineBreak())
 	nodes = append(nodes, tail)
 	after := last.NextSibling()
 	for c := ast.Node(first); c != after; {
 		next := c.NextSibling()
-		p.RemoveChild(p, c)
+		p.RemoveChild(c)
 		c = next
 	}
 	for _, n := range nodes {
 		if after == nil {
-			p.AppendChild(p, n)
+			p.AppendChild(n)
 		} else {
-			p.InsertBefore(p, after, n)
+			p.InsertBefore(after, n)
 		}
 	}
 }
 
-type citeRenderer struct{}
-
-func (citeRenderer) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
-	r.Register(kindCite, func(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		_, _ = w.WriteString("（source: ")
-		for i, s := range n.(*citeNode).Sources {
-			if i > 0 {
-				_, _ = w.WriteString(", ")
-			}
-			id := util.EscapeHTML([]byte(s.ID))
-			switch {
-			case s.Broken && s.Title == "":
-				_, _ = w.WriteString(`<a class="broken" title="Not in sources: ` + string(id) + `">`)
-			case s.Broken:
-				_, _ = w.WriteString(`<a class="broken" title="Not in the bundle: ` + string(util.EscapeHTML([]byte(s.Resource))) + `">`)
-			case s.Href != "":
-				_, _ = w.WriteString(`<a href="` + string(util.EscapeHTML(util.URLEscape([]byte(s.Href), true))) + `" title="` + string(util.EscapeHTML([]byte(s.Title))) + `">`)
-			default:
-				_, _ = w.WriteString(`<a title="` + string(util.EscapeHTML([]byte(s.Title))) + `">`)
-			}
-			_, _ = w.Write(id)
-			_, _ = w.WriteString("</a>")
-		}
-		_, _ = w.WriteString("）")
+var citeRenderer = renderer.NodeRendererFunc(func(w io.Writer, _ []byte, n ast.Node, entering bool, _ renderer.Context) (ast.WalkStatus, error) {
+	if !entering {
 		return ast.WalkContinue, nil
-	})
-}
+	}
+	_, _ = io.WriteString(w, "（source: ")
+	for i, s := range n.(*citeNode).Sources {
+		if i > 0 {
+			_, _ = io.WriteString(w, ", ")
+		}
+		id := util.EscapeHTML([]byte(s.ID))
+		switch {
+		case s.Broken && s.Title == "":
+			_, _ = io.WriteString(w, `<a class="broken" title="Not in sources: `+string(id)+`">`)
+		case s.Broken:
+			_, _ = io.WriteString(w, `<a class="broken" title="Not in the bundle: `+string(util.EscapeHTML([]byte(s.Resource)))+`">`)
+		case s.Href != "":
+			_, _ = io.WriteString(w, `<a href="`+string(util.URLEscape([]byte(s.Href)))+`" title="`+string(util.EscapeHTML([]byte(s.Title)))+`">`)
+		default:
+			_, _ = io.WriteString(w, `<a title="`+string(util.EscapeHTML([]byte(s.Title)))+`">`)
+		}
+		_, _ = w.Write(id)
+		_, _ = io.WriteString(w, "</a>")
+	}
+	_, _ = io.WriteString(w, "）")
+	return ast.WalkContinue, nil
+})

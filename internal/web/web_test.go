@@ -25,13 +25,14 @@ func newServer(t *testing.T) *httptest.Server {
 		"b/s.md": `---
 type: Rule
 sources:
-  - { id: thread, resource: "https://example.com/t", title: "A <thread>" }
+  - { id: thread, resource: "https://example.com/t?a=1&b=2", title: "A <thread>" }
   - { id: a_b, resource: a.md }
   - { id: gone, resource: gone.md }
   - { id: js, resource: "javascript:alert(1)" }
   - { id: note }
 ---
 Kept by hand（source: thread）, see（source: a_b, nope）.
+Escaped \*star\*（source: a_b）.
 ` + "`（source: thread）`" + `
 `,
 		"secret.txt":    "secret",
@@ -136,7 +137,7 @@ func TestSources(t *testing.T) {
 		}
 	}
 	want := []sourceJSON{
-		{ID: "thread", Title: "A <thread>", Resource: "https://example.com/t", Href: "https://example.com/t"},
+		{ID: "thread", Title: "A <thread>", Resource: "https://example.com/t?a=1&b=2", Href: "https://example.com/t?a=1&b=2"},
 		{ID: "a_b", Title: "a_b", Resource: "a.md", Href: "#b/a.md"},
 		{ID: "gone", Title: "gone", Resource: "gone.md", Broken: true},
 		{ID: "js", Title: "js", Resource: "javascript:alert(1)"},
@@ -146,8 +147,9 @@ func TestSources(t *testing.T) {
 		t.Errorf("sources = %+v", s.Sources)
 	}
 	for _, w := range []string{
-		`Kept by hand（source: <a href="https://example.com/t" title="A &lt;thread&gt;">thread</a>）, see`,
+		`Kept by hand（source: <a href="https://example.com/t?a=1&amp;b=2" title="A &lt;thread&gt;">thread</a>）, see`,
 		`（source: <a href="#b/a.md" title="a_b">a_b</a>, <a class="broken" title="Not in sources: nope">nope</a>）.`,
+		`Escaped *star*（source: <a href="#b/a.md" title="a_b">a_b</a>）.`,
 		"<code>（source: thread）</code>",
 	} {
 		if !strings.Contains(s.HTML, w) {
