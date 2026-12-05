@@ -12,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yuin/goldmark/v2"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
-	"github.com/yuin/goldmark/v2/renderer"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/renderer/html"
 	"github.com/yuin/goldmark/v2/text"
-	"github.com/yuin/goldmark/v2/util"
 
 	"github.com/yokonao/okf-view/internal/okf"
 )
@@ -192,9 +191,11 @@ func dirKey(bundle, dir string) string {
 	return bundle + "/" + dir + "/"
 }
 
-var md = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(citeRenderer{}, 500))),
+var (
+	mdParser   = parser.New(parser.WithExtensions(extension.NewGFMParser()))
+	mdRenderer = html.New(html.WithExtensions(extension.NewGFMHTMLRenderer()), html.WithNodeRenderer(kindCite, citeRenderer))
+	// textDecoder is the decoder parser.New uses by default, for Text nodes that cite splits off.
+	textDecoder = text.NewDecoder()
 )
 
 // render converts Markdown to HTML with links within the bundle pointing at
@@ -202,7 +203,7 @@ var md = goldmark.New(
 // document's path without ".md". Raw HTML in the source is escaped.
 func render(b *okf.Bundle, fromID, body string, srcs []sourceJSON) string {
 	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
+	doc := mdParser.Parse(src)
 	if srcs != nil {
 		cite(doc, src, srcs)
 	}
@@ -212,31 +213,31 @@ func render(b *okf.Bundle, fromID, body string, srcs []sourceJSON) string {
 		}
 		switch n := n.(type) {
 		case *ast.Link:
-			rewrite(b, fromID, n, &n.Destination)
+			rewrite(b, fromID, n, src, &n.Destination)
 		case *ast.Image:
-			rewrite(b, fromID, n, &n.Destination)
+			rewrite(b, fromID, n, src, &n.Destination)
 		}
 		return ast.WalkContinue, nil
 	})
 	var buf bytes.Buffer
-	if err := md.Renderer().Render(&buf, src, doc); err != nil {
+	if err := mdRenderer.Render(&buf, src, doc); err != nil {
 		return "<pre>" + err.Error() + "</pre>"
 	}
 	return buf.String()
 }
 
-func rewrite(b *okf.Bundle, fromID string, n ast.Node, dest *[]byte) {
-	raw := string(*dest)
+func rewrite(b *okf.Bundle, fromID string, n ast.Node, src []byte, dest *text.SingleLineValue) {
+	raw := dest.Value(src)
 	if okf.IsExternal(raw) {
 		return
 	}
 	h, ok := link(b, fromID, raw)
 	if !ok {
-		n.SetAttributeString("class", []byte("broken"))
-		n.SetAttributeString("title", []byte("Not in the bundle: "+raw))
+		n.SetAttribute("class", text.NewMultiLineValueFromString("broken", text.IdentityDecoder))
+		n.SetAttribute("title", text.NewMultiLineValueFromString("Not in the bundle: "+raw, text.IdentityDecoder))
 		return
 	}
-	*dest = []byte(h)
+	*dest = text.NewSingleLineValueFromString(h, text.IdentityDecoder)
 }
 
 // link is where the UI shows target, as written in the document fromID, if it exists.
