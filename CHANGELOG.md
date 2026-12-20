@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.6 - 2026-12-20
+
+### Security
+
+- Built with Go 1.27.5, which includes security fixes to the `encoding/json`, `encoding/json/v2`, `mime`, `mime/multipart`, and `net/http` packages.
+
+### Changed
+
+- Concept bodies are rendered with goldmark v2.2.0 instead of v1, and frontmatter is parsed with go.yaml.in/yaml v4 instead of v3.
+
 ## v0.0.5 - 2026-11-29
 
 ### Security
