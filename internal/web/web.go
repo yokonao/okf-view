@@ -88,7 +88,7 @@ type pageJSON struct {
 	HTML        string       `json:"html"`
 	Backlinks   []string     `json:"backlinks,omitempty"`
 	Log         string       `json:"log,omitempty"`
-	// Files are the paths of the non-Markdown files directly in a directory.
+	// Files are the paths of the files directly in a directory that aren't concepts, an index.md or a log.md.
 	Files []string `json:"files,omitempty"`
 }
 
@@ -126,7 +126,7 @@ func pages(b *okf.Bundle) []pageJSON {
 	sort.Strings(dirs)
 	files := map[string][]string{}
 	for f := range b.Files {
-		if strings.HasSuffix(f, ".md") {
+		if isPage(b, f) {
 			continue
 		}
 		d := path.Dir(f)
@@ -231,7 +231,7 @@ func rewrite(b *okf.Bundle, fromID string, n ast.Node, src []byte, dest *text.Si
 	if okf.IsExternal(raw) {
 		return
 	}
-	h, ok := link(b, fromID, raw)
+	h, ok := link(b, fromID, okf.Ref{Target: raw})
 	if !ok {
 		n.SetAttribute("class", text.NewMultiLineValueFromString("broken", text.IdentityDecoder))
 		n.SetAttribute("title", text.NewMultiLineValueFromString("Not in the bundle: "+raw, text.IdentityDecoder))
@@ -240,12 +240,19 @@ func rewrite(b *okf.Bundle, fromID string, n ast.Node, src []byte, dest *text.Si
 	*dest = text.NewSingleLineValueFromString(h, text.IdentityDecoder)
 }
 
-// link is where the UI shows target, as written in the document fromID, if it exists.
-func link(b *okf.Bundle, fromID, target string) (string, bool) {
-	if rel, ok := b.Resolve(fromID, target); ok {
+// isPage reports whether the UI has a page for the file at rel.
+func isPage(b *okf.Bundle, rel string) bool {
+	id, isMD := strings.CutSuffix(rel, ".md")
+	name := path.Base(rel)
+	return isMD && (b.Concepts[id] != nil || name == "index.md" || name == "log.md")
+}
+
+// link is where the UI shows ref, as written in the document fromID, if it exists.
+func link(b *okf.Bundle, fromID string, ref okf.Ref) (string, bool) {
+	if rel, ok := b.ResolveRef(fromID, ref); ok {
 		return href(b, rel), true
 	}
-	if o, rel, ok := b.ResolveSibling(fromID, target); ok {
+	if o, rel, ok := b.ResolveSibling(fromID, ref.Target); ok {
 		return href(o, rel), true
 	}
 	return "", false
@@ -262,7 +269,7 @@ func href(b *okf.Bundle, rel string) string {
 			dir = ""
 		}
 		return "#" + dirKey(b.Name, dir)
-	case strings.HasSuffix(rel, ".md"):
+	case isPage(b, rel):
 		return "#" + b.Name + "/" + rel
 	}
 	return "files/" + b.Name + "/" + rel
@@ -293,6 +300,10 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Security-Policy", "sandbox")
+		if strings.HasSuffix(rel, ".md") {
+			// Browsers download text/markdown instead of showing it.
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		}
 		http.ServeContent(w, r, path.Base(rel), info.ModTime(), f)
 		return
 	}

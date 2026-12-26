@@ -26,7 +26,7 @@ func TestSiblingLinks(t *testing.T) {
 		{"a", "../../kakeibo/acc/x.md", "", ""},
 		{"a", "/../kakeibo/acc/x.md", "", ""},
 		{"sub/b", "../../kakeibo/acc/x.md", "kakeibo", "acc/x.md"},
-		{"sub/b", "../kakeibo/acc/x.md", "kakeibo", "acc/x.md"},
+		{"sub/b", "../kakeibo/acc/x.md", "", ""}, // within the bundle,
 		{"sub/b", "../dev/a.md", "", ""},
 	} {
 		o, rel, ok := dev.ResolveSibling(tt.from, tt.target)
@@ -38,7 +38,7 @@ func TestSiblingLinks(t *testing.T) {
 			t.Errorf("ResolveSibling(%q, %q) = %q, %q, %v; want %q, %q", tt.from, tt.target, name, rel, ok, tt.bundle, tt.rel)
 		}
 	}
-	want := []Ref{{"dev", "a"}, {"dev", "sub/b"}}
+	want := []SiblingRef{{"dev", "a"}, {"dev", "sub/b"}}
 	if got := kakeibo.SiblingBacklinks["acc/x"]; !slices.Equal(got, want) {
 		t.Errorf("sibling backlinks = %v, want %v", got, want)
 	}

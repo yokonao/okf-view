@@ -5,6 +5,14 @@
 ### Changed
 
 - The trust tier counts only `verified` events at or after `generated.at`, as OKF v0.3 §5.3 requires, so a concept rewritten after its review is no longer shown as human reviewed. The side sheet marks the earlier events as outdated. Events without `by` or `at` are ignored.
+- A `.md` file without a `type` isn't a concept (OKF v0.3 §3.2). It's listed among the directory's files. One whose frontmatter isn't valid is listed as skipped.
+- A `stale_after` that doesn't parse, such as a date-time without an offset, and an unknown `status` are shown as problems.
+- Links resolve from the file that contains them. Only path fields such as `sources[].resource` fall back to the bundle root, and only in bundles up to v0.2 or of no version (OKF v0.3 §12.1).
+
+### Added
+
+- The path fields `resource`, `computation`, `executor.resource` and `attester.resource` count as links between concepts (OKF v0.3 §6.4).
+- A single `sources` entry without the list dash is read as a list of one.
 
 ## v0.0.6 - 2026-12-20
 

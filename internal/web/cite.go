@@ -61,7 +61,7 @@ func sources(b *okf.Bundle, c *okf.Concept) []sourceJSON {
 				sj.Href = s.Resource
 			}
 		default:
-			if h, ok := link(b, c.ID, s.Resource); ok {
+			if h, ok := link(b, c.ID, okf.Ref{Target: s.Resource, Field: true}); ok {
 				sj.Href = h
 			} else {
 				sj.Broken = true

@@ -16,7 +16,7 @@ func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"b/index.md":   "---\nokf_version: \"0.2\"\n---\n# Bundle B\n\n* [A](a.md)\n* [Sub](sub/)\n",
+		"b/index.md":   "---\nokf_version: \"0.2\"\n---\n# Bundle B\n\n* [A](a.md)\n* [Sub](sub/)\n* [R](README.md)\n",
 		"b/a.md":       "---\ntype: Rule\n---\n[C](/sub/c.md) [gone](gone.md) [img](pic.png) <script>x</script>\n",
 		"b/sub/c.md":   "---\ntype: Rule\n---\n[A](/a.md) [idx](/index.md) [K](../../k/x.md)\n",
 		"k/x.md":       "---\ntype: Rule\n---\n",
@@ -37,6 +37,7 @@ Escaped \*star\*（source: a_b）.
 `,
 		"secret.txt":    "secret",
 		"b/notes/x.txt": "x",
+		"b/README.md":   "# Not a concept\n",
 	}
 	for rel, body := range files {
 		p := filepath.Join(dir, rel)
@@ -89,7 +90,7 @@ func TestData(t *testing.T) {
 	if root.Kind != "dir" || root.Title != "b" || !strings.Contains(root.HTML, "<h1>Bundle B</h1>") {
 		t.Errorf("root = %+v", root)
 	}
-	for _, want := range []string{`href="#b/a.md"`, `href="#b/sub/"`} {
+	for _, want := range []string{`href="#b/a.md"`, `href="#b/sub/"`, `href="files/b/README.md"`} {
 		if !strings.Contains(root.HTML, want) {
 			t.Errorf("root html lacks %s: %s", want, root.HTML)
 		}
@@ -118,7 +119,7 @@ func TestData(t *testing.T) {
 	if notes, ok := pages["b/notes/"]; !ok || !slices.Equal(notes.Files, []string{"notes/x.txt"}) {
 		t.Errorf("notes = %+v", notes)
 	}
-	if !slices.Equal(root.Files, []string{"pic.png"}) {
+	if !slices.Equal(root.Files, []string{"README.md", "pic.png"}) {
 		t.Errorf("root files = %v", root.Files)
 	}
 }
@@ -162,6 +163,14 @@ func TestFile(t *testing.T) {
 	srv := newServer(t)
 	if code, body := get(t, srv.URL+"/files/b/pic.png"); code != 200 || body != "png" {
 		t.Errorf("pic.png: %d %q", code, body)
+	}
+	res, err := http.Get(srv.URL + "/files/b/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if got := res.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("README.md content type = %q", got)
 	}
 	for _, p := range []string{"/files/b/..%2Fsecret.txt", "/files/b/missing.png", "/files/x/pic.png"} {
 		if code, _ := get(t, srv.URL+p); code != 404 {
