@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,6 +53,7 @@ See [C](/sub/c.md) and [D](sub/d.md) and [x](https://example.com).
 		"sub/c.md":   "---\ntype: Reference\nverified: [{ by: ci, at: 2026-10-01 }, { by: human:nao }]\n---\nBack to [A](../a.md).\n",
 		"sub/d.md":   "---\ntitle: no type\n---\n",
 		"sub/e.md":   "no frontmatter",
+		"sub/f.md":   "---\ntype: [\n---\n",
 		".hidden.md": "---\ntype: X\n---\n",
 	})
 	b := loadOne(t, dir)
@@ -63,7 +65,7 @@ See [C](/sub/c.md) and [D](sub/d.md) and [x](https://example.com).
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	if want := []string{"a", "sub/c", "sub/d", "sub/e"}; !slices.Equal(ids, want) {
+	if want := []string{"a", "sub/c"}; !slices.Equal(ids, want) {
 		t.Errorf("concepts = %v, want %v", ids, want)
 	}
 	if b.Logs[""] == nil || b.Indexes[""] == nil {
@@ -77,17 +79,55 @@ See [C](/sub/c.md) and [D](sub/d.md) and [x](https://example.com).
 	if c := b.Concepts["sub/c"]; c.Trust != MachineConfirmed || c.Title != "c" || c.Stale {
 		t.Errorf("sub/c = %+v", c)
 	}
-	if d := b.Concepts["sub/d"]; d.Problem == "" || d.Trust != Unverified {
-		t.Errorf("sub/d problem = %q, trust = %q", d.Problem, d.Trust)
+	if !b.Files["sub/d.md"] || !b.Files["sub/e.md"] {
+		t.Error("files that aren't concepts not taken")
 	}
-	if e := b.Concepts["sub/e"]; e.Problem != "no frontmatter block" {
-		t.Errorf("sub/e problem = %q", e.Problem)
+	if len(b.Skipped) != 1 || b.Skipped[0].Rel != "sub/f.md" || !strings.Contains(b.Skipped[0].Reason, "not valid YAML") {
+		t.Errorf("skipped = %v", b.Skipped)
 	}
 	if got := b.Backlinks["sub/c"]; !slices.Equal(got, []string{"a"}) {
 		t.Errorf("backlinks of sub/c = %v", got)
 	}
 	if got := b.Backlinks["a"]; !slices.Equal(got, []string{"sub/c"}) {
 		t.Errorf("backlinks of a = %v", got)
+	}
+}
+
+func concept(t *testing.T, frontmatter string) *Concept {
+	t.Helper()
+	c, err := parseConcept("a", &Doc{Body: "---\ntype: X\n" + frontmatter + "\n---\n"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestProblem(t *testing.T) {
+	for _, tt := range []struct {
+		frontmatter string
+		stale       bool
+		problem     string
+	}{
+		{"stale_after: 2026-11-02", true, ""},
+		{"stale_after: 2026-11-02T09:00:01+09:00", false, ""},
+		{"stale_after:", false, ""},
+		{"stale_after: 2026-11-01T00:00:00", false, "malformed stale_after"},
+		{"stale_after: 2026", false, "malformed stale_after"},
+		{"status: draft", false, ""},
+		{"status: archived", false, `unknown status "archived"`},
+	} {
+		c := concept(t, tt.frontmatter)
+		if c.Stale != tt.stale || (c.Problem == "") != (tt.problem == "") || !strings.Contains(c.Problem, tt.problem) {
+			t.Errorf("%s: stale = %v, problem = %q", tt.frontmatter, c.Stale, c.Problem)
+		}
+	}
+}
+
+func TestRefs(t *testing.T) {
+	c := concept(t, "sources: { resource: s.md }\nresource: r.md\nexecutor: { resource: e.md }")
+	want := []Ref{{"s.md", true}, {"r.md", true}, {"e.md", true}}
+	if !slices.Equal(c.Refs, want) || len(c.Sources) != 1 {
+		t.Errorf("refs = %v, sources = %v", c.Refs, c.Sources)
 	}
 }
 
@@ -107,7 +147,7 @@ func TestTrust(t *testing.T) {
 		{"generated.at without an offset", "generated: { by: x/1, at: 2026-09-01T00:00:00 }\nverified: " + human, Unverified},
 		{"event without at", `verified: { by: "human:nao" }`, Unverified},
 	} {
-		c := parseConcept("a", &Doc{Body: "---\ntype: X\n" + tt.frontmatter + "\n---\n"}, now)
+		c := concept(t, tt.frontmatter)
 		if c.Trust != tt.want {
 			t.Errorf("%s: trust = %q, want %q", tt.name, c.Trust, tt.want)
 		}
@@ -161,7 +201,7 @@ func TestResolve(t *testing.T) {
 		{"x/b", "/a.md", "a.md", true},
 		{"x/b", "y/c.md#h", "x/y/c.md", true},
 		{"x/b", "../a.md", "a.md", true},
-		{"x/b", "x/y/c.md", "x/y/c.md", true}, // written from the bundle root
+		{"x/b", "x/y/c.md", "x/x/y/c.md", false}, // written from the bundle root
 		{"x/b", "/x/y/", "x/y", true},
 		{"x/b", "missing.md", "x/missing.md", false},
 		{"a", "../../etc/passwd", "", false},
@@ -172,6 +212,25 @@ func TestResolve(t *testing.T) {
 		got, ok := b.Resolve(tt.from, tt.target)
 		if got != tt.want || ok != tt.ok {
 			t.Errorf("Resolve(%q, %q) = %q, %v; want %q, %v", tt.from, tt.target, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestResolveRef(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		field   bool
+		want    string
+	}{
+		{"", true, "x/y/c.md"},
+		{"0.2", true, "x/y/c.md"},
+		{"0.2", false, "x/x/y/c.md"},
+		{"0.3", true, "x/x/y/c.md"},
+	} {
+		b := &Bundle{OKFVersion: tt.version, Files: map[string]bool{"x/b.md": true, "x/y/c.md": true}}
+		got, ok := b.ResolveRef("x/b", Ref{Target: "x/y/c.md", Field: tt.field})
+		if got != tt.want || ok != (tt.want == "x/y/c.md") {
+			t.Errorf("%q, field %v: %q, %v", tt.version, tt.field, got, ok)
 		}
 	}
 }

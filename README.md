@@ -39,9 +39,9 @@ Inside a bundle, a link to a directory is followed only when it stays within the
 
 ## Links into sibling bundles
 
-okf-view resolves one kind of link that OKF v0.2 leaves undefined. A relative link that leaves its bundle by one level, such as `../kakeibo/accounts/index.md`, opens in the bundle named `kakeibo` when `serve` loaded it from the same directory, and links between concepts this way are drawn on the map and counted as backlinks.
+A relative link that leaves its bundle by one level, such as `../kakeibo/accounts/index.md`, opens in the bundle named `kakeibo` when `serve` loaded it from the same directory, and links between concepts this way are drawn on the map and counted as backlinks.
 
-This is an extension, not part of the spec. It doesn't break the spec either: the link is a relative path (§6.2), and to a consumer without the extension it's a broken link, which consumers must tolerate (§11). It lives in `internal/okf/sibling.go` and goes away once OKF defines links across bundles.
+This is an extension, and a deliberate deviation from OKF v0.3. The spec calls such a link external and has consumers not read it from the local file system (§6), but defines no other way to link across bundles. okf-view only opens bundles it already serves. The extension lives in `internal/okf/sibling.go` and goes away once OKF defines links across bundles.
 
 ## Development
 

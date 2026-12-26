@@ -86,9 +86,16 @@ type Concept struct {
 	Generated  *Stamp
 	Sources    []Source
 	Body       string
-	// Refs are link targets as written in the body and sources.
-	Refs    []string
+	// Refs are link targets in the body and path field values, as written.
+	Refs []Ref
+	// Problem is what in the frontmatter doesn't follow OKF, or "".
 	Problem string
+}
+
+// Ref is a link target or, when Field, the value of a path field (OKF §6.2).
+type Ref struct {
+	Target string
+	Field  bool
 }
 
 // Doc is an index.md or log.md.
@@ -102,7 +109,8 @@ type Bundle struct {
 	Name       string
 	Root       string
 	OKFVersion string
-	Concepts   map[string]*Concept
+	// Concepts are the .md files with a `type`, reserved names aside (OKF §3.2).
+	Concepts map[string]*Concept
 	// Files and Dirs are paths within the bundle; "" is the root directory.
 	Files   map[string]bool
 	Dirs    map[string]bool
@@ -111,7 +119,7 @@ type Bundle struct {
 	// Backlinks maps a concept ID to the IDs of the concepts linking to it.
 	Backlinks map[string][]string
 	// SiblingBacklinks are backlinks from other bundles; see sibling.go.
-	SiblingBacklinks map[string][]Ref
+	SiblingBacklinks map[string][]SiblingRef
 	siblings         []*Bundle
 	Skipped          []Skip
 }
@@ -201,7 +209,7 @@ func scan(name, root string, now time.Time) (*Bundle, error) {
 	}
 	if idx := b.Indexes[""]; idx != nil {
 		data, _, _ := Frontmatter(idx.Body)
-		if v, ok := data["okf_version"]; ok && v != nil {
+		if v := data["okf_version"]; v != nil && v != "" {
 			b.OKFVersion = fmt.Sprint(v)
 		}
 	}
@@ -248,8 +256,13 @@ func (b *Bundle) take(e fs.DirEntry, dirRel, rel, realRoot string, walked map[st
 	case "log.md":
 		b.Logs[dirRel] = doc
 	default:
-		c := parseConcept(strings.TrimSuffix(rel, ".md"), doc, now)
-		b.Concepts[c.ID] = c
+		c, err := parseConcept(strings.TrimSuffix(rel, ".md"), doc, now)
+		if err != nil {
+			return err
+		}
+		if c != nil {
+			b.Concepts[c.ID] = c
+		}
 	}
 	return nil
 }
@@ -257,7 +270,7 @@ func (b *Bundle) take(e fs.DirEntry, dirRel, rel, realRoot string, walked map[st
 func (b *Bundle) linkBack() {
 	for _, c := range b.Concepts {
 		for _, ref := range c.Refs {
-			rel, ok := b.Resolve(c.ID, ref)
+			rel, ok := b.ResolveRef(c.ID, ref)
 			if !ok || !strings.HasSuffix(rel, ".md") {
 				continue
 			}
@@ -281,9 +294,10 @@ func IsExternal(target string) bool {
 	return externalRe.MatchString(target) || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "#")
 }
 
-// Resolve returns the path within the bundle that target, as written in the
-// document at fromID (a path without ".md"), points to, and whether it exists.
-// A target starting with "/" is relative to the bundle root (OKF §6).
+// Resolve returns the path within the bundle that the link target, as written
+// in the document at fromID (a path without ".md"), points to, and whether it
+// exists. A target starting with "/" is relative to the bundle root, any other
+// to the document's directory (OKF §6).
 func (b *Bundle) Resolve(fromID, target string) (string, bool) {
 	clean := cleanTarget(target)
 	if clean == "" {
@@ -298,14 +312,28 @@ func (b *Bundle) Resolve(fromID, target string) (string, bool) {
 	if exists(fromDir) {
 		return fromDir, true
 	}
-	// OKF §6 says relative to the concept, yet producers often write paths from the bundle root.
-	if fromRoot := path.Clean(clean); !strings.HasPrefix(fromRoot, "..") && exists(fromRoot) {
-		return fromRoot, true
-	}
 	if strings.HasPrefix(fromDir, "..") {
 		return "", false
 	}
 	return fromDir, false
+}
+
+// ResolveRef is Resolve for a link or a path field. The v0.2 examples wrote
+// path fields from the bundle root, so in a bundle up to v0.2 or of no
+// version, one that doesn't resolve is tried from there (OKF §12.1).
+func (b *Bundle) ResolveRef(fromID string, ref Ref) (string, bool) {
+	rel, ok := b.Resolve(fromID, ref.Target)
+	if ok || !ref.Field || strings.HasPrefix(ref.Target, "/") || !upToV02(b.OKFVersion) {
+		return rel, ok
+	}
+	if fromRoot, ok := b.Resolve("", ref.Target); ok {
+		return fromRoot, true
+	}
+	return rel, false
+}
+
+func upToV02(version string) bool {
+	return version == "" || version == "0.1" || version == "0.2"
 }
 
 // cleanTarget is target as a path without its fragment and query, or "" when external or malformed.
@@ -322,14 +350,29 @@ func cleanTarget(target string) string {
 	return clean
 }
 
-func parseConcept(id string, doc *Doc, now time.Time) *Concept {
-	data, body, problem := Frontmatter(doc.Body)
+// parseConcept returns nil for a file without a `type`, which is not a
+// concept (OKF §3.2), and an error for one whose frontmatter is broken.
+func parseConcept(id string, doc *Doc, now time.Time) (*Concept, error) {
+	data, body, err := Frontmatter(doc.Body)
+	if err != nil {
+		return nil, err
+	}
 	str := func(v any) string {
 		s, _ := v.(string)
 		if strings.TrimSpace(s) == "" {
 			return ""
 		}
 		return s
+	}
+	// A status or stale_after of another type is wrong rather than absent.
+	raw := func(v any) string {
+		if v == nil {
+			return ""
+		}
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	if str(data["type"]) == "" {
+		return nil, nil
 	}
 	c := &Concept{
 		ID:          id,
@@ -339,11 +382,10 @@ func parseConcept(id string, doc *Doc, now time.Time) *Concept {
 		Title:       str(data["title"]),
 		Description: str(data["description"]),
 		Tags:        stringList(data["tags"]),
-		Status:      str(data["status"]),
-		StaleAfter:  str(data["stale_after"]),
+		Status:      raw(data["status"]),
+		StaleAfter:  raw(data["stale_after"]),
 		Verified:    verifications(data["verified"], data["generated"]),
 		Body:        body,
-		Problem:     problem,
 	}
 	if c.Title == "" {
 		c.Title = path.Base(id)
@@ -365,40 +407,57 @@ func parseConcept(id string, doc *Doc, now time.Time) *Concept {
 		}
 		c.Trust = MachineConfirmed
 	}
-	c.Stale = isStale(c.StaleAfter, now)
-	if c.Problem == "" && c.Type == "" {
-		c.Problem = "frontmatter lacks the required `type`"
+	var problems []string
+	if !slices.Contains([]string{"draft", "stable", "deprecated"}, c.Status) {
+		problems = append(problems, fmt.Sprintf("unknown status %q: don't take it as current", c.Status))
 	}
-	c.Refs = bodyLinks(body)
-	if sources, ok := data["sources"].([]any); ok {
-		for _, s := range sources {
-			m, ok := s.(map[string]any)
-			if !ok {
-				continue
-			}
-			src := Source{ID: str(m["id"]), Resource: str(m["resource"]), Title: str(m["title"])}
-			if src.ID == "" && src.Resource == "" {
-				continue
-			}
-			c.Sources = append(c.Sources, src)
-			if src.Resource != "" {
-				c.Refs = append(c.Refs, src.Resource)
-			}
+	if c.StaleAfter != "" {
+		if t, ok := parseTimestamp(c.StaleAfter); ok {
+			c.Stale = !now.Before(t)
+		} else {
+			// Never fresh (OKF §5.5).
+			problems = append(problems, fmt.Sprintf("malformed stale_after %q: it may be stale", c.StaleAfter))
 		}
 	}
-	return c
+	c.Problem = strings.Join(problems, "; ")
+	for _, target := range bodyLinks(body) {
+		c.Refs = append(c.Refs, Ref{Target: target})
+	}
+	field := func(v any) {
+		if target := str(v); target != "" {
+			c.Refs = append(c.Refs, Ref{Target: target, Field: true})
+		}
+	}
+	for _, s := range toList(data["sources"]) {
+		m, ok := s.(map[string]any)
+		if !ok {
+			continue
+		}
+		src := Source{ID: str(m["id"]), Resource: str(m["resource"]), Title: str(m["title"])}
+		if src.ID == "" && src.Resource == "" {
+			continue
+		}
+		c.Sources = append(c.Sources, src)
+		field(src.Resource)
+	}
+	field(data["resource"])
+	field(data["computation"])
+	for _, key := range []string{"executor", "attester"} {
+		m, _ := data[key].(map[string]any)
+		field(m["resource"])
+	}
+	return c, nil
 }
 
-var staleLayouts = []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02"}
-
-// isStale reports whether now is at or past staleAfter (OKF §5.5).
-func isStale(staleAfter string, now time.Time) bool {
-	for _, layout := range staleLayouts {
-		if t, err := time.Parse(layout, staleAfter); err == nil {
-			return !now.Before(t)
-		}
+// toList is v as a list; one item stands for a list of one (OKF §11.2).
+func toList(v any) []any {
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case []any:
+		return v
 	}
-	return false
+	return []any{v}
 }
 
 // parseTimestamp reads an RFC 3339 date-time with an offset, or a date
@@ -437,12 +496,8 @@ func verifications(verified, generated any) []Stamp {
 
 // stamps reads `verified` or `generated`: a mapping or a list of them (OKF §5.2).
 func stamps(v any) []Stamp {
-	list, ok := v.([]any)
-	if !ok {
-		list = []any{v}
-	}
 	var out []Stamp
-	for _, item := range list {
+	for _, item := range toList(v) {
 		m, ok := item.(map[string]any)
 		if !ok {
 			continue
@@ -475,38 +530,37 @@ func stringList(v any) []string {
 
 var blockRe = regexp.MustCompile(`^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)`)
 
-// Frontmatter splits a document into its YAML frontmatter, its body and a
-// problem with the frontmatter. Timestamps stay strings, as OKF compares
-// them textually.
-func Frontmatter(text string) (map[string]any, string, string) {
+// Frontmatter splits a document into its YAML frontmatter, empty when it has
+// none, and its body. Timestamps stay strings, as they are written.
+func Frontmatter(text string) (map[string]any, string, error) {
 	src := strings.TrimPrefix(text, "\uFEFF")
 	m := blockRe.FindStringSubmatchIndex(src)
 	if m == nil {
-		return map[string]any{}, src, "no frontmatter block"
+		return map[string]any{}, src, nil
 	}
 	body := src[m[1]:]
 	var node yaml.Node
 	if m[2] >= 0 {
 		if err := yaml.NewDecoder(strings.NewReader(src[m[2]:m[3]])).Decode(&node); err != nil && !errors.Is(err, io.EOF) {
 			msg, _, _ := strings.Cut(err.Error(), "\n")
-			return map[string]any{}, body, "frontmatter is not valid YAML: " + msg
+			return map[string]any{}, body, errors.New("frontmatter is not valid YAML: " + msg)
 		}
 	}
 	if node.Kind == 0 {
-		return map[string]any{}, body, ""
+		return map[string]any{}, body, nil
 	}
 	keepTimestamps(&node)
 	var data any
 	if err := node.Decode(&data); err != nil {
-		return map[string]any{}, body, "frontmatter is not valid YAML: " + err.Error()
+		return map[string]any{}, body, fmt.Errorf("frontmatter is not valid YAML: %w", err)
 	}
 	switch d := data.(type) {
 	case nil:
-		return map[string]any{}, body, ""
+		return map[string]any{}, body, nil
 	case map[string]any:
-		return d, body, ""
+		return d, body, nil
 	}
-	return map[string]any{}, body, "frontmatter is not a mapping"
+	return map[string]any{}, body, errors.New("frontmatter is not a mapping")
 }
 
 // keepTimestamps makes timestamps decode as the strings they are written as.
