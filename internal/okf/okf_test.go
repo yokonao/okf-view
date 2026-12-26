@@ -49,7 +49,7 @@ stale_after: 2026-11-01
 ---
 See [C](/sub/c.md) and [D](sub/d.md) and [x](https://example.com).
 `,
-		"sub/c.md":   "---\ntype: Reference\nverified: [{ by: ci }]\n---\nBack to [A](../a.md).\n",
+		"sub/c.md":   "---\ntype: Reference\nverified: [{ by: ci, at: 2026-10-01 }, { by: human:nao }]\n---\nBack to [A](../a.md).\n",
 		"sub/d.md":   "---\ntitle: no type\n---\n",
 		"sub/e.md":   "no frontmatter",
 		".hidden.md": "---\ntype: X\n---\n",
@@ -88,6 +88,29 @@ See [C](/sub/c.md) and [D](sub/d.md) and [x](https://example.com).
 	}
 	if got := b.Backlinks["a"]; !slices.Equal(got, []string{"sub/c"}) {
 		t.Errorf("backlinks of a = %v", got)
+	}
+}
+
+func TestTrust(t *testing.T) {
+	const human, ci = `{ by: "human:nao", at: 2026-10-01T09:00:00+09:00 }`, `{ by: ci, at: 2026-10-02 }`
+	for _, tt := range []struct {
+		name, frontmatter string
+		want              Trust
+	}{
+		{"no verified", "", Unverified},
+		{"no generated", "verified: " + human, HumanReviewed},
+		{"empty generated", "generated:\nverified: " + human, HumanReviewed},
+		{"verified at the same instant", "generated: { by: x/1, at: 2026-10-01T00:00:00Z }\nverified: " + human, HumanReviewed},
+		{"rewritten after the review", "generated: { by: x/1, at: 2026-10-01T00:00:01Z }\nverified: " + human, Unverified},
+		{"rewritten, then checked by a process", "generated: { by: x/1, at: 2026-10-01T00:00:01Z }\nverified: [" + human + ", " + ci + "]", MachineConfirmed},
+		{"generated without at", "generated: { by: x/1 }\nverified: " + human, Unverified},
+		{"generated.at without an offset", "generated: { by: x/1, at: 2026-09-01T00:00:00 }\nverified: " + human, Unverified},
+		{"event without at", `verified: { by: "human:nao" }`, Unverified},
+	} {
+		c := parseConcept("a", &Doc{Body: "---\ntype: X\n" + tt.frontmatter + "\n---\n"}, now)
+		if c.Trust != tt.want {
+			t.Errorf("%s: trust = %q, want %q", tt.name, c.Trust, tt.want)
+		}
 	}
 }
 
