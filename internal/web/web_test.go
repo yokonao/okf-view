@@ -19,7 +19,11 @@ func newServer(t *testing.T) *httptest.Server {
 		"b/index.md":   "---\nokf_version: \"0.2\"\n---\n# Bundle B\n\n* [A](a.md)\n* [Sub](sub/)\n* [R](README.md)\n",
 		"b/a.md":       "---\ntype: Rule\n---\n[C](/sub/c.md) [gone](gone.md) [img](pic.png) <script>x</script>\n",
 		"b/sub/c.md":   "---\ntype: Rule\n---\n[A](/a.md) [idx](/index.md) [K](../../k/x.md)\n",
-		"k/x.md":       "---\ntype: Rule\n---\n",
+		"k/index.md":   "---\nokf_version: \"0.3\"\ntitle: Kay\ndescription: Use it for K.\n---\n",
+		"k/x.md":       "---\ntype: Rule\ntitle: X\n---\n",
+		"k/old.md":     "---\ntype: Rule\nstatus: deprecated\nsuperseded_by: x.md\n---\n",
+		"k/lost.md":    "---\ntype: Rule\nstatus: deprecated\nsuperseded_by: /gone.md\n---\n",
+		"k/live.md":    "---\ntype: Rule\nsuperseded_by: x.md\n---\n",
 		"b/sub/log.md": "# Log\n",
 		"b/pic.png":    "png",
 		"b/s.md": `---
@@ -110,8 +114,20 @@ func TestData(t *testing.T) {
 	if c := pages["b/sub/c.md"]; !strings.Contains(c.HTML, `href="#k/x.md"`) {
 		t.Errorf("sibling bundle link not resolved: %s", c.HTML)
 	}
-	if x := pages["k/x.md"]; !slices.Equal(x.Backlinks, []string{"b/sub/c.md"}) {
+	if x := pages["k/x.md"]; !slices.Equal(x.Backlinks, []string{"k/live.md", "k/old.md", "b/sub/c.md"}) {
 		t.Errorf("k/x backlinks = %v", x.Backlinks)
+	}
+	if k := pages["k/"]; k.Title != "Kay" || k.Description != "Use it for K." {
+		t.Errorf("k title, description = %q, %q", k.Title, k.Description)
+	}
+	if by := pages["k/old.md"].SupersededBy; by == nil || *by != (sourceJSON{Title: "X", Resource: "x.md", Href: "#k/x.md"}) {
+		t.Errorf("old superseded by %+v", by)
+	}
+	if by := pages["k/lost.md"].SupersededBy; by == nil || !by.Broken {
+		t.Errorf("lost superseded by %+v", by)
+	}
+	if by := pages["k/live.md"].SupersededBy; by != nil {
+		t.Errorf("a stable concept superseded by %+v", by)
 	}
 	if sub := pages["b/sub/"]; sub.Log != "b/sub/log.md" || pages["b/sub/log.md"].Kind != "log" {
 		t.Errorf("sub log = %q", sub.Log)

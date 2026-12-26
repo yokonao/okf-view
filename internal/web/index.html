@@ -405,7 +405,7 @@ function box(bundle, d) {
   const f = data.pages.filter((p) => p.kind === "dir" && under(p)).reduce((n, p) => n + (p.files || []).length, 0);
   const s = el("section", { className: "box" },
     el("div", { className: "box-head" },
-      el("a", { href: href(d.key), textContent: d.title, title: d.rel ? d.rel + "/" : d.bundle }),
+      el("a", { href: href(d.key), textContent: d.title, title: d.rel ? d.rel + "/" : [d.bundle, d.description].filter(Boolean).join("\n") }),
       !d.rel && skipped(bundle) ? el("span", { className: "skip", textContent: "⚠ skipped entries", title: skipped(bundle) }) : null,
       el("span", { className: "n", textContent: f ? `${n} · ${f} ${f === 1 ? "file" : "files"}` : String(n), title: `${n} concepts` + (f ? `, ${f} other files` : "") })),
     el("div", { className: "chips" }, ...cs.map(chip)),
@@ -662,6 +662,7 @@ function conceptPage(p) {
     el("div", { className: "card meta" },
       ...meta("ID", p.rel),
       ...meta("Status", p.status),
+      ...(p.supersededBy ? meta("Superseded by", source(p.supersededBy)) : []),
       ...(p.staleAfter ? meta("Stale after", p.staleAfter) : []),
       ...meta("Verified", ...(p.verified || []).map(stamp), p.verified ? null : "—"),
       ...(p.generated ? meta("Generated", stamp(p.generated)) : []),
@@ -681,6 +682,7 @@ function dirPage(p) {
   return [
     crumbs(p),
     el("h2", { className: "title", textContent: p.title }),
+    p.description ? el("p", { className: "desc", textContent: p.description }) : null,
     el("div", { className: "badges" },
       p.log ? el("a", { className: "btn", href: href(p.log), textContent: "log.md" }) : null,
       top && b.okfVersion ? badge("", "OKF " + b.okfVersion) : null),

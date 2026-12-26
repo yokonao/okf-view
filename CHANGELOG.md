@@ -11,6 +11,8 @@
 
 ### Added
 
+- A deprecated concept links to its replacement, `superseded_by` (OKF v0.3 §5.4).
+- A bundle shows the `title` and `description` of its root `index.md` (OKF v0.3 §8.1).
 - The path fields `resource`, `computation`, `executor.resource` and `attester.resource` count as links between concepts (OKF v0.3 §6.4).
 - A single `sources` entry without the list dash is read as a list of one.
 
