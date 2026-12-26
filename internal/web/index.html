@@ -207,6 +207,7 @@
   .badge.stale { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
   .badge.deprecated, .badge.problem { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 
+  .outdated { color: var(--faint); }
   .dot { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--unverified); }
   .dot.human-reviewed { background: var(--human); border-color: var(--human); }
   .dot.machine-confirmed { background: var(--machine); border-color: var(--machine); }
@@ -644,7 +645,8 @@ function source(s) {
 
 function conceptPage(p) {
   const meta = (label, ...value) => [el("span", { className: "label", textContent: label }), el("span", { className: "meta-value" }, ...value)];
-  const stamp = (s) => el("div", { textContent: s.at ? `${s.by} · ${s.at}` : s.by });
+  const stamp = (s) => el("div", s.outdated ? { className: "outdated", title: "Doesn't count toward the trust tier: the content may have changed since" } : {},
+    (s.at ? `${s.by} · ${s.at}` : s.by) + (s.outdated ? " (outdated)" : ""));
   const tags = (p.tags || []).map((t) => {
     const b = badge("tag", t);
     b.onclick = () => { $("q").value = t; filter(); };

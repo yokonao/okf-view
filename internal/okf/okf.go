@@ -56,6 +56,9 @@ const (
 type Stamp struct {
 	By string `json:"by"`
 	At string `json:"at,omitempty"`
+	// Outdated marks a verification that doesn't count toward the trust tier,
+	// as the content may have changed after it (OKF §5.3).
+	Outdated bool `json:"outdated,omitempty"`
 }
 
 // Source is an entry of a concept's `sources`.
@@ -338,7 +341,7 @@ func parseConcept(id string, doc *Doc, now time.Time) *Concept {
 		Tags:        stringList(data["tags"]),
 		Status:      str(data["status"]),
 		StaleAfter:  str(data["stale_after"]),
-		Verified:    stamps(data["verified"]),
+		Verified:    verifications(data["verified"], data["generated"]),
 		Body:        body,
 		Problem:     problem,
 	}
@@ -352,13 +355,15 @@ func parseConcept(id string, doc *Doc, now time.Time) *Concept {
 		c.Generated = &g[0]
 	}
 	c.Trust = Unverified
-	if len(c.Verified) > 0 {
-		c.Trust = MachineConfirmed
-		for _, v := range c.Verified {
-			if strings.HasPrefix(v.By, "human:") {
-				c.Trust = HumanReviewed
-			}
+	for _, v := range c.Verified {
+		if v.Outdated {
+			continue
 		}
+		if strings.HasPrefix(v.By, "human:") {
+			c.Trust = HumanReviewed
+			break
+		}
+		c.Trust = MachineConfirmed
 	}
 	c.Stale = isStale(c.StaleAfter, now)
 	if c.Problem == "" && c.Type == "" {
@@ -394,6 +399,40 @@ func isStale(staleAfter string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// parseTimestamp reads an RFC 3339 date-time with an offset, or a date
+// meaning its start in UTC (OKF §5).
+func parseTimestamp(s string) (time.Time, bool) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// verifications reads `verified`, ignoring events without both `by` and `at`
+// (OKF §5.2). An event is outdated unless its time is at or after that of
+// generated, or generated is absent; times that can't be compared make it
+// outdated, so a doubt lowers the tier.
+func verifications(verified, generated any) []Stamp {
+	var out []Stamp
+	m, _ := generated.(map[string]any)
+	at, _ := m["at"].(string)
+	since, sinceOK := parseTimestamp(at)
+	for _, v := range stamps(verified) {
+		if v.At == "" {
+			continue
+		}
+		if generated != nil && generated != "" {
+			t, ok := parseTimestamp(v.At)
+			v.Outdated = !ok || !sinceOK || t.Before(since)
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // stamps reads `verified` or `generated`: a mapping or a list of them (OKF §5.2).

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The trust tier counts only `verified` events at or after `generated.at`, as OKF v0.3 §5.3 requires, so a concept rewritten after its review is no longer shown as human reviewed. The side sheet marks the earlier events as outdated. Events without `by` or `at` are ignored.
+
 ## v0.0.6 - 2026-12-20
 
 ### Security
