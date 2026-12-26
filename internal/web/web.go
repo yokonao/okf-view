@@ -65,29 +65,31 @@ type bundleJSON struct {
 // pageJSON is a concept, a directory (with its index.md, if any) or a log.md.
 // Key is "<bundle>/<path>", with a trailing "/" for a directory.
 type pageJSON struct {
-	Key         string       `json:"key"`
-	Kind        string       `json:"kind"`
-	Bundle      string       `json:"bundle"`
-	Rel         string       `json:"rel"`
-	Dir         string       `json:"dir"`
-	File        string       `json:"file,omitempty"`
-	Title       string       `json:"title"`
-	Description string       `json:"description,omitempty"`
-	Type        string       `json:"type,omitempty"`
-	Tags        []string     `json:"tags,omitempty"`
-	Status      string       `json:"status,omitempty"`
-	StaleAfter  string       `json:"staleAfter,omitempty"`
-	Stale       bool         `json:"stale,omitempty"`
-	Trust       okf.Trust    `json:"trust,omitempty"`
-	Verified    []okf.Stamp  `json:"verified,omitempty"`
-	Generated   *okf.Stamp   `json:"generated,omitempty"`
-	Modified    *time.Time   `json:"modified,omitempty"`
-	Problem     string       `json:"problem,omitempty"`
-	Sources     []sourceJSON `json:"sources,omitempty"`
-	Body        string       `json:"body,omitempty"`
-	HTML        string       `json:"html"`
-	Backlinks   []string     `json:"backlinks,omitempty"`
-	Log         string       `json:"log,omitempty"`
+	Key         string   `json:"key"`
+	Kind        string   `json:"kind"`
+	Bundle      string   `json:"bundle"`
+	Rel         string   `json:"rel"`
+	Dir         string   `json:"dir"`
+	File        string   `json:"file,omitempty"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Type        string   `json:"type,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Status      string   `json:"status,omitempty"`
+	// SupersededBy is the replacement of a deprecated concept.
+	SupersededBy *sourceJSON  `json:"supersededBy,omitempty"`
+	StaleAfter   string       `json:"staleAfter,omitempty"`
+	Stale        bool         `json:"stale,omitempty"`
+	Trust        okf.Trust    `json:"trust,omitempty"`
+	Verified     []okf.Stamp  `json:"verified,omitempty"`
+	Generated    *okf.Stamp   `json:"generated,omitempty"`
+	Modified     *time.Time   `json:"modified,omitempty"`
+	Problem      string       `json:"problem,omitempty"`
+	Sources      []sourceJSON `json:"sources,omitempty"`
+	Body         string       `json:"body,omitempty"`
+	HTML         string       `json:"html"`
+	Backlinks    []string     `json:"backlinks,omitempty"`
+	Log          string       `json:"log,omitempty"`
 	// Files are the paths of the files directly in a directory that aren't concepts, an index.md or a log.md.
 	Files []string `json:"files,omitempty"`
 }
@@ -138,7 +140,10 @@ func pages(b *okf.Bundle) []pageJSON {
 	for _, d := range dirs {
 		p := pageJSON{Key: dirKey(b.Name, d), Kind: "dir", Bundle: b.Name, Rel: d, Dir: path.Dir(d), Title: path.Base(d)}
 		if d == "" {
-			p.Dir, p.Title = "", b.Name
+			p.Dir, p.Title, p.Description = "", b.Name, b.Description
+			if b.Title != "" {
+				p.Title = b.Title
+			}
 		} else if p.Dir == "." {
 			p.Dir = ""
 		}
@@ -172,6 +177,15 @@ func pages(b *okf.Bundle) []pageJSON {
 			Status: c.Status, StaleAfter: c.StaleAfter, Stale: c.Stale, Trust: c.Trust,
 			Verified: c.Verified, Generated: c.Generated, Modified: &c.Modified, Problem: c.Problem,
 			Sources: srcs, Body: c.Body, HTML: render(b, c.ID, c.Body, srcs),
+		}
+		if c.SupersededBy != "" {
+			r := reference(b, c.ID, okf.Source{Resource: c.SupersededBy})
+			if rel, ok := b.ResolveRef(c.ID, okf.Ref{Target: c.SupersededBy, Field: true}); ok {
+				if to := b.Concepts[strings.TrimSuffix(rel, ".md")]; to != nil {
+					r.Title = to.Title
+				}
+			}
+			p.SupersededBy = &r
 		}
 		for _, from := range b.Backlinks[c.ID] {
 			p.Backlinks = append(p.Backlinks, b.Name+"/"+from+".md")

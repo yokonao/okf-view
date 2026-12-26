@@ -78,14 +78,16 @@ type Concept struct {
 	Description string
 	Tags        []string
 	// Status is "stable" when absent (OKF §5.4).
-	Status     string
-	StaleAfter string
-	Stale      bool
-	Verified   []Stamp
-	Trust      Trust
-	Generated  *Stamp
-	Sources    []Source
-	Body       string
+	Status string
+	// SupersededBy is the path to the replacement of a deprecated concept, as written (OKF §5.4).
+	SupersededBy string
+	StaleAfter   string
+	Stale        bool
+	Verified     []Stamp
+	Trust        Trust
+	Generated    *Stamp
+	Sources      []Source
+	Body         string
 	// Refs are link targets in the body and path field values, as written.
 	Refs []Ref
 	// Problem is what in the frontmatter doesn't follow OKF, or "".
@@ -109,6 +111,9 @@ type Bundle struct {
 	Name       string
 	Root       string
 	OKFVersion string
+	// Title and Description are from the root index.md (OKF §8.1).
+	Title       string
+	Description string
 	// Concepts are the .md files with a `type`, reserved names aside (OKF §3.2).
 	Concepts map[string]*Concept
 	// Files and Dirs are paths within the bundle; "" is the root directory.
@@ -212,6 +217,9 @@ func scan(name, root string, now time.Time) (*Bundle, error) {
 		if v := data["okf_version"]; v != nil && v != "" {
 			b.OKFVersion = fmt.Sprint(v)
 		}
+		title, _ := data["title"].(string)
+		description, _ := data["description"].(string)
+		b.Title, b.Description = strings.TrimSpace(title), strings.TrimSpace(description)
 	}
 	b.linkBack()
 	return b, nil
@@ -419,6 +427,9 @@ func parseConcept(id string, doc *Doc, now time.Time) (*Concept, error) {
 			problems = append(problems, fmt.Sprintf("malformed stale_after %q: it may be stale", c.StaleAfter))
 		}
 	}
+	if c.Status == "deprecated" {
+		c.SupersededBy = str(data["superseded_by"])
+	}
 	c.Problem = strings.Join(problems, "; ")
 	for _, target := range bodyLinks(body) {
 		c.Refs = append(c.Refs, Ref{Target: target})
@@ -442,6 +453,7 @@ func parseConcept(id string, doc *Doc, now time.Time) (*Concept, error) {
 	}
 	field(data["resource"])
 	field(data["computation"])
+	field(data["superseded_by"])
 	for _, key := range []string{"executor", "attester"} {
 		m, _ := data[key].(map[string]any)
 		field(m["resource"])

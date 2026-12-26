@@ -47,29 +47,34 @@ type sourceJSON struct {
 func sources(b *okf.Bundle, c *okf.Concept) []sourceJSON {
 	var out []sourceJSON
 	for _, s := range c.Sources {
-		sj := sourceJSON{ID: s.ID, Title: s.Title, Resource: s.Resource}
-		if sj.Title == "" {
-			sj.Title = s.ID
-		}
-		if sj.Title == "" {
-			sj.Title = s.Resource
-		}
-		switch {
-		case s.Resource == "":
-		case okf.IsExternal(s.Resource):
-			if !html.IsDangerousURL(s.Resource) {
-				sj.Href = s.Resource
-			}
-		default:
-			if h, ok := link(b, c.ID, okf.Ref{Target: s.Resource, Field: true}); ok {
-				sj.Href = h
-			} else {
-				sj.Broken = true
-			}
-		}
-		out = append(out, sj)
+		out = append(out, reference(b, c.ID, s))
 	}
 	return out
+}
+
+// reference is s, from the concept fromID, with where the UI shows its resource.
+func reference(b *okf.Bundle, fromID string, s okf.Source) sourceJSON {
+	sj := sourceJSON{ID: s.ID, Title: s.Title, Resource: s.Resource}
+	if sj.Title == "" {
+		sj.Title = s.ID
+	}
+	if sj.Title == "" {
+		sj.Title = s.Resource
+	}
+	switch {
+	case s.Resource == "":
+	case okf.IsExternal(s.Resource):
+		if !html.IsDangerousURL(s.Resource) {
+			sj.Href = s.Resource
+		}
+	default:
+		if h, ok := link(b, fromID, okf.Ref{Target: s.Resource, Field: true}); ok {
+			sj.Href = h
+		} else {
+			sj.Broken = true
+		}
+	}
+	return sj
 }
 
 // cite replaces citations in the text under doc with citeNodes.
